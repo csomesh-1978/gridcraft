@@ -30,6 +30,19 @@ jobs:
       - name: Verify CLI eval
         run: cargo run --release -p gridcraft-cli -- eval "=SPELLNUMBER(1250)"
 
+      - name: Patch hayro-syntax to craft-libs vendored copy
+        shell: pwsh
+        run: |
+          $vendor = Get-ChildItem "$env:USERPROFILE\.cargo\git\checkouts\craft-libs-*\d525cf0\vendor\hayro-syntax" -Directory | Select-Object -First 1
+          if (-not $vendor) {
+            git clone --no-checkout --depth 1 https://github.com/storytold/craft-libs.git craft-libs-tmp
+            git -C craft-libs-tmp fetch --depth 1 origin d525cf04982a102cd219b437c96f4823b831d436
+            git -C craft-libs-tmp checkout d525cf04982a102cd219b437c96f4823b831d436 -- vendor/hayro-syntax vendor/hayro-jbig2
+            $vendor = Get-Item "craft-libs-tmp\vendor\hayro-syntax"
+          }
+          $p = $vendor.FullName.Replace('\', '/')
+          Add-Content -Path Cargo.toml -Value "`nhayro-syntax = { path = `"$p`" }"
+
       - name: Build GridCraft desktop release
         run: cargo build --release -p gridcraft
 
