@@ -93,6 +93,15 @@ pub fn specs() -> Vec<CommandSpec> {
             has_doc,
             convert_to_number
         ),
+        cmd!(
+            "formulas.convertToWords",
+            "Convert to Words",
+            ["Formulas", "Function Library"],
+            None,
+            "{sheet?, range?} → {converted} (numeric cells in the range or selection become English words as plain text; empty and non-numeric cells are ignored)",
+            has_doc,
+            convert_to_words
+        ),
         cmd!(query "formulas.errorChecking", "Error Checking", ["Formulas", "Formula Auditing"], None, "{} → cells with errors", has_doc, error_checking),
         cmd!(query "formulas.evaluateFormula", "Evaluate Formula", ["Formulas", "Formula Auditing"], None, "{cell?, formula?} → steps", has_doc, evaluate_formula),
         cmd!(query "formulas.evaluate", "Evaluate", [], None, "{formula: \"=SUM(A1:A3)\", cell?} → value without changing the sheet; a formula that couldn't be entered in a cell is an error", has_doc, evaluate),
@@ -1046,6 +1055,39 @@ fn convert_to_number(s: &mut Session, p: &Json) -> Result<Json> {
             let sh = cx.sheet_mut(sheet)?;
             for (c, n) in &found {
                 sh.set_value(*c, Value::number(*n));
+            }
+            cx.changed.extend(found.iter().map(|(c, _)| (sheet, *c)));
+            converted += found.len();
+        }
+        Ok(json!({"converted": converted}))
+    })
+}
+
+/// Convert to Words: each numeric cell in the range becomes English words as plain text,
+/// keeping the cell's format. Empty, non-numeric, and out-of-range cells are ignored.
+fn convert_to_words(s: &mut Session, p: &Json) -> Result<Json> {
+    let sheet = target_sheet(s, p)?;
+    let ranges = target_ranges(s, p)?;
+    edit(s, |cx| {
+        let mut converted = 0;
+        for r in &ranges {
+            let Some(r) = cx.wb.sheet(sheet).and_then(|sh| sh.used_range()).and_then(|u| r.intersection(&u)) else { continue };
+            let found: Vec<(CellRef, String)> = cx
+                .wb
+                .sheet(sheet)
+                .map(|sh| {
+                    sh.cells
+                        .iter_range(r)
+                        .filter_map(|(c, x)| match x.value {
+                            Value::Number(n) => gridcraft_functions::number_to_words(n).ok().map(|w| (c, w)),
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let sh = cx.sheet_mut(sheet)?;
+            for (c, words) in &found {
+                sh.set_value(*c, Value::text(words.as_str()));
             }
             cx.changed.extend(found.iter().map(|(c, _)| (sheet, *c)));
             converted += found.len();

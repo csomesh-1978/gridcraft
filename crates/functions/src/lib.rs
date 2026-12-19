@@ -81,6 +81,7 @@ pub(crate) mod util;
 
 pub use ets::Timeline;
 pub use stat::{aggregate_values, aggregate_values_k};
+pub use text::number_to_words;
 
 /// The numbers `SUM` adds from `args`, in order, with its coercion and error rules: numbers in a
 /// reference or array count, text and booleans there are skipped, a typed scalar is coerced.

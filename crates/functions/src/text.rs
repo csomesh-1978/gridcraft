@@ -567,6 +567,128 @@ fn bahttext(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     text_val(out)
 }
 
+// ---------------------------------------------------------------------------
+// SPELLNUMBER
+// ---------------------------------------------------------------------------
+
+const EN_ONES: &[&str] = &[
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+];
+
+const EN_TENS: &[&str] = &["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+
+const EN_SCALES: &[&str] = &["", "thousand", "million", "billion", "trillion"];
+
+fn english_under_1000(n: u64, out: &mut Vec<String>) {
+    let hundreds = n / 100;
+    let rem = n % 100;
+    if hundreds > 0 {
+        if let Some(w) = EN_ONES.get(hundreds as usize) {
+            out.push((*w).to_string());
+            out.push("hundred".to_string());
+        }
+    }
+    if rem == 0 {
+        return;
+    }
+    if rem < 20 {
+        if let Some(w) = EN_ONES.get(rem as usize) {
+            out.push((*w).to_string());
+        }
+    } else {
+        let tens = rem / 10;
+        let ones = rem % 10;
+        if let Some(t) = EN_TENS.get(tens as usize) {
+            if ones > 0 {
+                if let Some(o) = EN_ONES.get(ones as usize) {
+                    out.push(format!("{t}-{o}"));
+                }
+            } else {
+                out.push((*t).to_string());
+            }
+        }
+    }
+}
+
+fn english_integer(mut n: u64) -> String {
+    if n == 0 {
+        return "zero".to_string();
+    }
+    let mut chunks = Vec::new();
+    while n > 0 {
+        chunks.push(n % 1000);
+        n /= 1000;
+    }
+    let mut parts = Vec::new();
+    for (i, &chunk) in chunks.iter().enumerate().rev() {
+        if chunk == 0 {
+            continue;
+        }
+        english_under_1000(chunk, &mut parts);
+        if let Some(scale) = EN_SCALES.get(i) {
+            if !scale.is_empty() {
+                parts.push((*scale).to_string());
+            }
+        }
+    }
+    parts.join(" ")
+}
+
+/// Converts a finite number (magnitude strictly below 10^15) to English words.
+/// Rounds fractional parts to hundredths using half-away-from-zero rounding and
+/// appends `" and XX/100"` when the rounded fractional part is non-zero.
+pub fn number_to_words(value: f64) -> R<String> {
+    let rounded = round_half_away(value, 2);
+    if !rounded.is_finite() || rounded.abs() >= 1_000_000_000_000_000.0 {
+        return Err(CellError::Num);
+    }
+    let fixed = format!("{:.2}", rounded.abs());
+    let (whole_str, frac_str) = fixed.split_once('.').unwrap_or((fixed.as_str(), "00"));
+    let whole: u64 = whole_str.parse().map_err(|_| CellError::Num)?;
+    let frac: u32 = frac_str.parse().map_err(|_| CellError::Num)?;
+    let mut out = String::new();
+    if rounded < 0.0 && (whole > 0 || frac > 0) {
+        out.push_str("minus ");
+    }
+    out.push_str(&english_integer(whole));
+    if frac > 0 {
+        out.push_str(" and ");
+        out.push_str(frac_str);
+        out.push_str("/100");
+    }
+    Ok(out)
+}
+
+/// SPELLNUMBER(number): spells a number out in English words; empty cells return `""`,
+/// text and booleans return `#VALUE!`, and decimals append `" and XX/100"`.
+fn spellnumber(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
+    match scalar(arg(a, 0)?) {
+        Value::Empty => text_val(""),
+        Value::Number(x) => text_val(number_to_words(x)?),
+        Value::Error(e) => Err(e),
+        Value::Text(_) | Value::Bool(_) | Value::Array(_) => Err(CellError::Value),
+    }
+}
+
 fn t_fn(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     match scalar(arg(a, 0)?) {
         Value::Text(t) => Ok(Value::Text(t)),
@@ -1069,6 +1191,7 @@ pub(crate) fn specs() -> Vec<FnSpec> {
         f!("DOLLAR", 1, 2, Text, S, "DOLLAR(number, [decimals])", "Formats a number as currency text.", dollar),
         f!("USDOLLAR", 1, 2, Compatibility, S, "USDOLLAR(number, [decimals])", "Formats a number as currency text, like DOLLAR.", dollar),
         f!("BAHTTEXT", 1, 1, Text, S, "BAHTTEXT(number)", "Spells out a number in Thai words with Baht.", bahttext),
+        f!("SPELLNUMBER", 1, 1, Text, S, "SPELLNUMBER(number)", "Spells out a number in English words (decimals as XX/100).", spellnumber),
         f!("T", 1, 1, Text, S, "T(value)", "Returns the value if it is text, otherwise empty text.", t_fn),
         f!(
             "TEXTBEFORE",
@@ -1229,6 +1352,43 @@ mod tests {
         // Huge numbers give text (or #NUM! where rounding overflows), never a panic.
         assert!(matches!(bt(-1e300), Value::Text(_)));
         assert!(matches!(bt(f64::MAX), Value::Text(_) | Value::Error(CellError::Num)));
+    }
+
+    #[test]
+    fn spellnumber() {
+        let sn = |x: f64| ev("SPELLNUMBER", vec![n(x)]);
+        is_text(sn(0.0), "zero");
+        is_text(sn(-0.0), "zero");
+        is_text(sn(-0.001), "zero");
+        is_text(sn(1.0), "one");
+        is_text(sn(13.0), "thirteen");
+        is_text(sn(19.0), "nineteen");
+        is_text(sn(20.0), "twenty");
+        is_text(sn(21.0), "twenty-one");
+        is_text(sn(100.0), "one hundred");
+        is_text(sn(105.0), "one hundred five");
+        is_text(sn(1250.0), "one thousand two hundred fifty");
+        is_text(sn(1_000_000.0), "one million");
+        is_text(sn(1_000_000_000.0), "one billion");
+        is_text(sn(1_000_000_000_000.0), "one trillion");
+        is_text(
+            sn(999_999_999_999_999.0),
+            "nine hundred ninety-nine trillion nine hundred ninety-nine billion nine hundred ninety-nine million nine hundred ninety-nine thousand nine hundred ninety-nine",
+        );
+        is_text(sn(-5.0), "minus five");
+        is_text(sn(-0.5), "minus zero and 50/100");
+        is_text(sn(12.5), "twelve and 50/100");
+        is_text(sn(100.05), "one hundred and 05/100");
+        is_text(sn(0.005), "zero and 01/100");
+        is_text(sn(12.999), "thirteen");
+        is_text(ev("SPELLNUMBER", vec![empty()]), "");
+        is_err(ev("SPELLNUMBER", vec![t("abc")]), CellError::Value);
+        is_err(ev("SPELLNUMBER", vec![t("123")]), CellError::Value);
+        is_err(ev("SPELLNUMBER", vec![b(true)]), CellError::Value);
+        is_err(ev("SPELLNUMBER", vec![e(CellError::Div0)]), CellError::Div0);
+        is_err(sn(1e15), CellError::Num);
+        is_err(sn(f64::INFINITY), CellError::Num);
+        is_err(sn(f64::NAN), CellError::Num);
     }
 
     #[test]

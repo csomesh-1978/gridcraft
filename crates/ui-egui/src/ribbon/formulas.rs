@@ -239,6 +239,10 @@ pub(super) fn formulas(app: &mut SheetApp, ui: &mut Ui) {
             act(app, "formulas.calculateSheet", json!({}));
         }
     });
+    sep(ui);
+    if big_button(ui, Icon::FnBook(FnGlyph::Letter), "Convert\nto Words", "Convert selected numbers to English words", false).clicked() {
+        act(app, "formulas.convertToWords", json!({}));
+    }
 }
 
 #[cfg(test)]
