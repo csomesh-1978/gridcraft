@@ -1,0 +1,42 @@
+name: Build Windows (SPELLNUMBER)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - spellnumber
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Test SPELLNUMBER unit tests
+        run: cargo test -p gridcraft-functions spellnumber
+
+      - name: Test SPELLNUMBER and Convert to Words integration tests
+        run: cargo test -p gridcraft-engine --test it spellnumber
+
+      - name: Verify CLI eval
+        run: cargo run --release -p gridcraft-cli -- eval "=SPELLNUMBER(1250)"
+
+      - name: Build GridCraft desktop release
+        run: cargo build --release -p gridcraft
+
+      - name: Upload Windows binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: gridcraft-windows-x64-spellnumber
+          path: |
+            target/release/gridcraft.exe
+            target/release/gridcraft-cli.exe
