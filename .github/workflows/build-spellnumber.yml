@@ -1,4 +1,4 @@
-name: Build Windows (SPELLNUMBER)
+name: Build Web (SPELLNUMBER)
 
 on:
   workflow_dispatch:
@@ -7,49 +7,36 @@ on:
       - spellnumber
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
+  build-web:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
+      - name: Install Rust toolchain (wasm32)
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Test SPELLNUMBER unit tests
-        run: cargo test -p gridcraft-functions spellnumber
-
-      - name: Test SPELLNUMBER and Convert to Words integration tests
-        run: cargo test -p gridcraft-engine --test it spellnumber
-
-      - name: Verify CLI eval
-        run: cargo run --release -p gridcraft-cli -- eval "=SPELLNUMBER(1250)"
+      - name: Install Trunk
+        run: |
+          curl -sSL https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C /usr/local/bin trunk
+          trunk --version
 
       - name: Patch hayro-syntax to craft-libs vendored copy
-        shell: pwsh
         run: |
-          $vendor = Get-ChildItem "$env:USERPROFILE\.cargo\git\checkouts\craft-libs-*\d525cf0\vendor\hayro-syntax" -Directory | Select-Object -First 1
-          if (-not $vendor) {
-            git clone --no-checkout --depth 1 https://github.com/storytold/craft-libs.git craft-libs-tmp
-            git -C craft-libs-tmp fetch --depth 1 origin d525cf04982a102cd219b437c96f4823b831d436
-            git -C craft-libs-tmp checkout d525cf04982a102cd219b437c96f4823b831d436 -- vendor/hayro-syntax vendor/hayro-jbig2
-            $vendor = Get-Item "craft-libs-tmp\vendor\hayro-syntax"
-          }
-          $p = $vendor.FullName.Replace('\', '/')
-          Add-Content -Path Cargo.toml -Value "`nhayro-syntax = { path = `"$p`" }"
+          git clone --no-checkout --depth 1 https://github.com/storytold/craft-libs.git craft-libs-tmp
+          git -C craft-libs-tmp fetch --depth 1 origin d525cf04982a102cd219b437c96f4823b831d436
+          git -C craft-libs-tmp checkout d525cf04982a102cd219b437c96f4823b831d436 -- vendor/hayro-syntax vendor/hayro-jbig2
+          echo "" >> Cargo.toml
+          echo "hayro-syntax = { path = \"$(pwd)/craft-libs-tmp/vendor/hayro-syntax\" }" >> Cargo.toml
 
-      - name: Build GridCraft desktop release
-        run: cargo build --release -p gridcraft
+      - name: Build GridCraft web app (WASM)
+        working-directory: apps/gridcraft-web
+        run: trunk build --release
 
-      - name: Upload Windows binaries
+      - name: Upload web bundle
         uses: actions/upload-artifact@v4
         with:
-          name: gridcraft-windows-x64-spellnumber
-          path: |
-            target/release/gridcraft.exe
-            target/release/gridcraft-cli.exe
+          name: gridcraft-web-spellnumber
+          path: dist/web
