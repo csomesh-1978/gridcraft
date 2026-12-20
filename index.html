@@ -5,27 +5,75 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CA SHEET</title>
   <link rel="icon" type="image/png" href="./ca-sheet-icon.png"/>
-  
-<script type="module">
-import init, * as bindings from './gridcraft-web-ea4ec323480f5d8e.js';
-const wasm = await init({ module_or_path: './gridcraft-web-ea4ec323480f5d8e_bg.wasm' });
-
-
-window.wasmBindings = bindings;
-
-
-dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
-
-</script>
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #f3f3f3; }
     #gridcraft_canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-    #gridcraft_loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-      color: #555; font: 14px system-ui, sans-serif; pointer-events: none; }
+    #gridcraft_loading {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+      color: #333; font: 15px system-ui, -apple-system, sans-serif; pointer-events: none;
+    }
+    #ca_bar_wrap { width: 260px; height: 8px; background: #ddd; border-radius: 999px; overflow: hidden; }
+    #ca_bar { width: 0%; height: 100%; background: #147a40; border-radius: 999px; transition: width 0.15s ease; }
+    #ca_status { color: #555; font-size: 13px; }
+    #ca_err { color: #b91c1c; font-size: 13px; max-width: 420px; text-align: center; display: none; }
   </style>
-<link rel="modulepreload" href="./gridcraft-web-ea4ec323480f5d8e.js" crossorigin="anonymous" integrity="sha384-DTPObJ9xRyaQLAds3DvIVfO9w15BhZAEZPR1YUTuw/zat9f4A92pj2w/se7t7KFk"><link rel="modulepreload" href="./snippets/eframe-d31a8450ea12dfc1/inline0.js" crossorigin="anonymous" integrity="sha384-uPZQ72BwgZ4v7Km6+UIFbkDDlt7ShGEsAVEHVN/+wZSGFhItJZB83iKMFQXauTSs"><link rel="preload" href="./gridcraft-web-ea4ec323480f5d8e_bg.wasm" crossorigin="anonymous" integrity="sha384-FGzJiNb5XC4BZ2wshldXKR3ULVbM6gnt5TJdRdPGjeHN9gdsAy648bGuLGnYXVlu" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="./gridcraft-web-ea4ec323480f5d8e.js" crossorigin="anonymous">
+  <link rel="modulepreload" href="./snippets/eframe-d31a8450ea12dfc1/inline0.js" crossorigin="anonymous">
+</head>
 <body>
   <canvas id="gridcraft_canvas"></canvas>
-  <div id="gridcraft_loading">Loading CA SHEET&hellip;</div>
+  <div id="gridcraft_loading">
+    <img src="./ca-sheet-icon.png" alt="CA SHEET" width="64" height="64">
+    <div style="font-weight: 600;">Loading CA SHEET&hellip;</div>
+    <div id="ca_bar_wrap"><div id="ca_bar"></div></div>
+    <div id="ca_status">Starting download&hellip;</div>
+    <div id="ca_err"></div>
+  </div>
+  <script type="module">
+    import init, * as bindings from './gridcraft-web-ea4ec323480f5d8e.js';
+    const bar = document.getElementById('ca_bar');
+    const status = document.getElementById('ca_status');
+    const errBox = document.getElementById('ca_err');
+    const TOTAL_FALLBACK = 41846967;
+
+    try {
+      const resp = await fetch('./gridcraft-web-ea4ec323480f5d8e_bg.wasm');
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} while loading WebAssembly`);
+      const total = Number(resp.headers.get('content-length')) || TOTAL_FALLBACK;
+      const reader = resp.body.getReader();
+      const chunks = [];
+      let received = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.length;
+        const pct = Math.min(100, Math.round((received / total) * 100));
+        bar.style.width = `${pct}%`;
+        const mb = (received / 1048576).toFixed(1);
+        const totalMb = (total / 1048576).toFixed(1);
+        status.textContent = `${pct}% (${mb} / ${totalMb} MB)`;
+      }
+
+      status.textContent = 'Initializing spreadsheet engine…';
+      const bytes = new Uint8Array(received);
+      let offset = 0;
+      for (const c of chunks) {
+        bytes.set(c, offset);
+        offset += c.length;
+      }
+
+      const wasm = await init({ module_or_path: bytes });
+      window.wasmBindings = bindings;
+      dispatchEvent(new CustomEvent('TrunkApplicationStarted', { detail: { wasm } }));
+    } catch (err) {
+      status.textContent = 'Failed to load CA SHEET.';
+      errBox.style.display = 'block';
+      errBox.textContent = String(err && err.message ? err.message : err);
+      console.error('CA SHEET load error:', err);
+    }
+  </script>
 </body>
 </html>
